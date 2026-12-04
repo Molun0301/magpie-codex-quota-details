@@ -49,8 +49,17 @@
     let total = 0;
     for (const [level, usage] of Object.entries(tariff.tierUsage)) {
       const above = Number(level);
-      const price = chosen?.longContext === false || above === 0 ? schedule?.base
-        : schedule?.tiers?.find(t => t.above === above);
+      let price = schedule?.base;
+      if (chosen?.longContext !== false && above > 0) {
+        if (tariff.defaultLevels) {
+          // 采集按目录和自定义门槛共同分桶，计算时取所选价目自己的档位。
+          const bracket = schedule?.tiers?.findLast(t => t.above <= above);
+          const required = chosen ? 0 : (tariff.defaultLevels.findLast(t => t <= above) ?? 0);
+          price = required > (bracket?.above ?? 0) ? null : (bracket ?? price);
+        } else {
+          price = schedule?.tiers?.find(t => t.above === above);
+        }
+      }
       const value = costAt(usage, price);
       if (value == null) return null;
       total += value;

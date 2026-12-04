@@ -42,7 +42,7 @@ python3 scripts/install.py install
 
 更新后重新打开 Magpie 插件页；价格选项、运行快照保留。手动模式仍加 `--no-service`。不要只运行 Magpie 的全局插件更新来更新这个本地安装目录，应使用本仓库的安装器。
 
-回退：`git fetch origin --tags`、`git checkout v1.6.0`，重复安装命令。
+回退：`git fetch origin --tags`、`git checkout v1.7.0`，重复安装命令。
 
 ```bash
 python3 scripts/install.py uninstall
@@ -64,4 +64,4 @@ python3 ~/.local/share/magpie/plugins/codex-quota-details/collect.py
 python3 scripts/check.py
 ```
 
-版本 `1.6.0`，MIT 许可。[维护与发布](docs/公开文档/维护与发布.md) · [更新记录](docs/公开文档/更新记录.md)。
+版本 `1.7.0`，MIT 许可。[维护与发布](docs/公开文档/维护与发布.md) · [更新记录](docs/公开文档/更新记录.md)。

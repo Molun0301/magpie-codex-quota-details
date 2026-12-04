@@ -31,8 +31,9 @@ try:
         raise ValueError('找不到 Magpie；安装它或设置 MAGPIE_BIN')
     settings_root = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config'))
     units = settings_root / 'systemd/user'
-    install = Installation(destination, NAME, '1.6.0')
-    service = Installation(units, NAME, '1.6.0')
+    version = (ROOT / 'VERSION').read_text().strip()
+    install = Installation(destination, NAME, version)
+    service = Installation(units, NAME, version)
     if a.action == 'uninstall':
         if service.receipt.exists():
             if not a.no_service:

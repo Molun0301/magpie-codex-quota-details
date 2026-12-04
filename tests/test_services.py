@@ -127,6 +127,74 @@ class ServiceTests(unittest.TestCase):
             self.assertNotIn('foreign',responses)
             self.assertEqual(read_services(p,'wrong'),({},{}))
 
+    def test_thread_snapshots_follow_default_fast_and_one_turn_override(self):
+        def settings(**tier):
+            return event('event_msg', {'type': 'thread_settings_applied', 'thread_id': SID,
+                         'thread_settings': {'model': 'test', 'model_provider_id': 'openai', **tier}})
+
+        data = [event('session_meta', {'id': SID}),
+                settings(),
+                event('turn_context', {'turn_id': 'normal'}),
+                event('token_usage_record', {'turn_id': 'normal', 'response_id': 'normal'}, 1),
+                event('event_msg', {'type': 'task_complete', 'turn_id': 'normal'}),
+                settings(service_tier='priority'),
+                event('turn_context', {'turn_id': 'fast'}),
+                event('token_usage_record', {'turn_id': 'normal', 'response_id': 'late-normal'}, 2),
+                event('token_usage_record', {'turn_id': 'fast', 'response_id': 'fast'}, 3),
+                event('event_msg', {'type': 'task_complete', 'turn_id': 'fast'}),
+                settings(),
+                event('turn_context', {'turn_id': 'boost', 'service_tier': 'ultrafast'}),
+                settings(service_tier=None),
+                event('token_usage_record', {'turn_id': 'boost', 'response_id': 'boost'}, 4),
+                event('turn_context', {'turn_id': 'reset'}),
+                event('token_usage_record', {'turn_id': 'fast', 'response_id': 'late-fast'}, 5),
+                event('token_usage_record', {'turn_id': 'reset', 'response_id': 'reset'}, 6)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'session.jsonl'
+            path.write_text('\n'.join(map(json.dumps, data)))
+            responses, _ = read_services(path, SID)
+        self.assertEqual({rid: tier for rid, (tier, _) in responses.items()},
+                         {'normal': 'standard', 'late-normal': 'standard', 'fast': 'fast',
+                          'boost': 'ultrafast', 'late-fast': 'fast', 'reset': 'standard'})
+
+    def test_new_catalog_price_is_read_without_overwriting_custom_pricing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            catalog = home / '.cache/magpie/models.json'
+            config = home / '.config/magpie/plugins.json'
+            catalog.parent.mkdir(parents=True)
+            config.parent.mkdir(parents=True)
+            model = 'gpt-6.2-sol'
+            base = {'input': 2, 'output': 10, 'cache_write': 2.5, 'cache_read': .1}
+            entry = {'cost': {**base, 'tiers': [{'above': 272000, 'output': 15, 'input': 4}]},
+                     'experimental': {'modes': {'fast': {'cost': {k: v * 2 for k, v in base.items()}}}}}
+            name = str(Path(__file__).resolve().parents[1])
+            config.write_text(json.dumps({'plugins': [{'spec': name, 'options': {'pricing': {
+                'schema': 3, 'models': {model: {'modes': {'fast': {'longContext': True,
+                    'price': {'base': base, 'tiers': [{'above': 310000, **base}]}}}}}}}}]}))
+            saved = config.read_bytes()
+
+            def publish_catalog():
+                catalog.write_text(json.dumps({'openai': {'models': {model: entry}}}))
+                return PriceBook(home)
+
+            book = publish_catalog()
+            self.assertEqual(book.get(model)['modes'][0]['price']['tiers'][0]['output'], 30)
+            self.assertEqual(book.custom_levels(model, 'fast'), {310000})
+            entry['cost']['tiers'][0] = {'above': 300000, 'output': 20, 'input': 6}
+            book = publish_catalog()
+            self.assertEqual(book.get(model)['modes'][0]['price']['tiers'][0]['output'], 40)
+            self.assertEqual(book.custom_levels(model, 'fast'), {310000})
+            row = {'time': '2026-10-25T00:00:01Z', 'provider': 'codex', 'provider_account': 'test',
+                   'model': model, 'input_tokens': '320000', 'tier_served': 'fast', 'cost_usd': '1'}
+            sample = aggregate([row], 'test', 0, 2e9, book)
+            tariff = sample['models'][0]['tariffs'][0]
+            self.assertIn('310000', tariff['tierUsage'])
+            self.assertEqual(tariff['defaultLevels'], [300000])
+            entry['experimental']['modes']['fast']['cost']['input'] = 5
+            self.assertEqual(publish_catalog().get(model)['modes'][0]['price']['tiers'], [])
+            self.assertEqual(config.read_bytes(), saved)
+
     def test_response_matching_never_uses_current_config(self):
         with tempfile.TemporaryDirectory() as folder:
             home=Path(folder);root=home/'.codex/sessions/2026/10/25';root.mkdir(parents=True)

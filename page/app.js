@@ -8,7 +8,7 @@ const time = (v) => v ? new Date(v).toLocaleString("zh-CN", {month:"2-digit",day
 const windowName = (v) => ({"7 days":"7 天额度", "5 hours":"5 小时额度"}[v] || v);
 const Pricing = window.quotaPricing;
 const serviceName = value => ({standard:"标准",fast:"快速（fast）",ultrafast:"极速（ultrafast）",unknown:"未记录"}[value] || value);
-const evidenceName = value => ({served:"实际响应",sent:"发送设置",requested:"请求设置",session:"会话请求设置",unknown:"按标准价暂估"}[value] || value);
+const evidenceName = value => ({served:"实际响应",sent:"发送设置",requested:"请求设置",session:"当时会话设置",unknown:"按标准价暂估"}[value] || value);
 let savedPricing = Pricing.normalize(), lastSnapshot = null;
 let viewLifecycle = null, reportedShows = 0, pausedRefreshes = 0, waitingRefreshes = 0, deferredRenders = 0, bridgeReady = false;
 let optionWrites = Promise.resolve(), lastWriteAt = 0;
@@ -34,7 +34,7 @@ async function recordHealth(force = false) {
   try {
     await updateOptions(options => ({...options, pageHealth: {
       at: new Date().toISOString(), scheme: location.protocol,
-      cards: document.querySelectorAll(".card").length, uptimeMs: Date.now() - readyAt, version: "1.6.0",
+      cards: document.querySelectorAll(".card").length, uptimeMs: Date.now() - readyAt, version: "1.7.0",
       lifecycle:{...viewLifecycle?.stats(),pausedRefreshes,waitingRefreshes,deferredRenders},
       layout: {width:document.documentElement.clientWidth,height:innerHeight,
         scrollWidth:document.documentElement.scrollWidth,visualScale:window.visualViewport?.scale || 1,
@@ -270,7 +270,12 @@ function renderPriceView(force = false) {
   $("long-context").checked = draft.longContext;
   $("long-context").disabled = draft.price.tiers.length === 0;
   const counts = {};
-  for (const tariff of (sample?.tariffs || []).filter(t => (t.service?.tier === "unknown" ? "standard" : t.service?.tier || "standard") === mode)) for (const [key,value] of Object.entries(tariff.tiers || {})) counts[key] = (counts[key] || 0) + value;
+  for (const tariff of (sample?.tariffs || []).filter(t => (t.service?.tier === "unknown" ? "standard" : t.service?.tier || "standard") === mode)) {
+    for (const [level, value] of Object.entries(tariff.tiers || {})) {
+      const above = draft.price.tiers.findLast(t => t.above <= Number(level))?.above ?? 0;
+      counts[above] = (counts[above] || 0) + value;
+    }
+  }
   view.append(element("p", "price-caption", serviceName(mode) + " · 美元 / 百万词元 · 直接修改单价"));
   view.append(priceTable(draft.price, sample ? counts : null, draft, model));
   view.append(element("p", "price-note", draft.price.tiers.length
@@ -283,9 +288,12 @@ function renderPriceView(force = false) {
   refs.append(element("p", "price-source", info?.source || "本机默认价目不可用"));
   if (info?.price) refs.append(priceTable(info.price,null));
   for (const mode of info?.modes || []) {
-    refs.append(element("p", "price-source", ({fast:"快速（fast）",ultrafast:"极速（ultrafast）"}[mode.name] || mode.name) + "服务参考价"),priceTable(mode.price,null));
+    const label = serviceName(mode.name) + "服务参考价" + (mode.source ? " · 含官方补充档位" : "");
+    refs.append(element("p", "price-source", label),priceTable(mode.price,null));
   }
-  refs.append(element("p", "price-note", "标准价来自本机 Magpie；快速与极速单独计价，已核对模型的长上下文服务价补自 OpenAI 官方价目。缺少服务单价或长上下文档时显示未知，可在对应模式中填写。"));
+  const catalogAt = lastSnapshot?.pricing?.catalogAt;
+  if (catalogAt) refs.append(element("p", "price-note", "默认价格目录更新于 " + time(catalogAt * 1000)));
+  refs.append(element("p", "price-note", "默认价随 Magpie 的模型目录更新。已保存的单价和长上下文开关优先。"));
   view.append(refs);
 }
 async function savePricing(reset = false) {
@@ -363,7 +371,6 @@ if (window.magpie) window.magpie.ready.then(async () => {
   try {
     const options = await window.magpie.options.get();
     savedPricing = Pricing.normalize(options.pricing);
-    if (options.pricing && options.pricing.schema !== 3) await updateOptions(current => ({...current,pricing:Pricing.normalize(current.pricing)}));
   } catch {$("pricing-status").textContent = "未能读取自定义价格，暂按默认价目展示。";}
   bridgeReady=true;refresh();
 }).catch(() => {$("status").textContent = "请从 Magpie 的「额度详情」标签打开此页面。";});

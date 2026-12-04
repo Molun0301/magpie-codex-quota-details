@@ -1,6 +1,6 @@
 {
   "name": "magpie-codex-quota-details",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Codex 周期额度：已用费用、词元、官方百分比与预估满额",
   "private": true,
   "magpie": {

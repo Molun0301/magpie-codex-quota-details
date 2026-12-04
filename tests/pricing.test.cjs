@@ -28,6 +28,17 @@ test('未知档位显式使用基准价，未知服务无价时不漏算',()=>{
 test('快速长上下文缺档时显示未知',()=>{
   assert.equal(P.tariffCost({...fast,price:{base:flat(4),tiers:[]}},null),null);
 });
+test('目录更新门槛后按所选价目计费，自定义开关优先',()=>{
+  const refreshed={...fast,defaultLevels:[300000],price:{
+    base:flat(6),tiers:[{above:300000,...flat(12)}]},
+    tierUsage:{272000:usage,300000:usage}};
+  const own=P.normalizeModel({modes:{fast:{longContext:true,price:price(10)}}});
+  assert.equal(P.tariffCost(refreshed,null),3.06);
+  assert.equal(P.tariffCost(refreshed,own),6.8);
+  own.modes.fast.longContext=false;
+  assert.equal(P.tariffCost(refreshed,own),3.4);
+  assert.equal(P.tariffCost({...refreshed,price:{...refreshed.price,tiers:[]}},null),null);
+});
 test('词元分档不完整时拒绝部分总额',()=>{
   assert.equal(P.modelCost({...model,requests:3},settings),null);
 });

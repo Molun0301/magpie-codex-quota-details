@@ -54,8 +54,8 @@ def session_lines(path):
 
 def read_services(path, session):
     responses, moments = {}, defaultdict(set)
-    requested, active_turn = "", None
-    turns = {}
+    thread_tier, active_turn = "", None
+    turns, overrides = {}, {}
     with closing(session_lines(path)) as source:
         for line in source:
             # 跳过消息正文，避免把用户引用的示例当作真实设置。
@@ -63,30 +63,52 @@ def read_services(path, session):
                 item = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(item, dict):
+                continue
             kind, payload = item.get("type"), item.get("payload") or {}
             if not isinstance(payload, dict):
                 continue
+            event = payload.get("type") if kind == "event_msg" else None
             if kind == "session_meta":
                 if payload.get("id") != session:
                     return {}, {}
-                requested, active_turn, turns = "", None, {}
+                thread_tier, active_turn = normalize_tier(payload.get("service_tier")), None
+                turns, overrides = {}, {}
             elif kind == "turn_context":
                 active_turn = payload.get("turn_id")
-                if "service_tier" in payload:
-                    requested = normalize_tier(payload["service_tier"])
-                turns[active_turn] = requested
-            elif kind == "event_msg" and payload.get("type") == "thread_settings_applied":
+                turn_tier = normalize_tier(payload.get("service_tier"))
+                if active_turn and turn_tier:
+                    overrides[active_turn] = turn_tier
+                if active_turn:
+                    turns[active_turn] = overrides.get(active_turn, thread_tier)
+            elif event == "task_started":
                 if payload.get("thread_id", session) != session:
                     continue
-                settings = payload.get("thread_settings") or {}
-                if "service_tier" in settings:
-                    requested = normalize_tier(settings["service_tier"])
-                    # 桌面端在 turn_context 紧后记录该回合实际采用的设置。
-                    turns[active_turn] = requested
-            elif kind == "token_usage_record" or (kind == "event_msg" and payload.get("type") == "token_count"):
+                turn_id = payload.get("turn_id")
+                if turn_id:
+                    active_turn = turn_id
+                    turns.setdefault(turn_id, thread_tier)
+            elif event in ("task_complete", "turn_aborted"):
+                if payload.get("thread_id", session) == session and payload.get("turn_id") in (None, active_turn):
+                    active_turn = None
+            elif event == "thread_settings_applied":
                 if payload.get("thread_id", session) != session:
                     continue
-                tier = turns.get(payload.get("turn_id", active_turn), requested)
+                settings = payload.get("thread_settings")
+                if not isinstance(settings, dict):
+                    continue
+                # 完整快照会省略未设置的档位，表示此会话使用默认速度。
+                if "service_tier" not in settings and not (settings.get("model") and settings.get("model_provider_id")):
+                    continue
+                thread_tier = normalize_tier(settings.get("service_tier")) or "standard"
+                if active_turn and active_turn not in overrides:
+                    turns[active_turn] = thread_tier
+            elif kind == "token_usage_record" or event == "token_count":
+                if payload.get("thread_id", session) != session:
+                    continue
+                turn_id = payload.get("turn_id") or active_turn
+                fallback = thread_tier if active_turn is None or turn_id == active_turn else ""
+                tier = turns.get(turn_id, fallback)
                 served = normalize_tier(payload.get("service_tier"))
                 value = (tier, served)
                 response = payload.get("response_id")
